@@ -100,3 +100,16 @@ func TestNoOpUserClusterListCache_AlwaysMisses(t *testing.T) {
 	_, ok := c.Get("user-1")
 	assert.False(t, ok)
 }
+
+func TestLRUUserClusterListCacheMovesMembershipWithEntry(t *testing.T) {
+	c := auth.NewLRUUserClusterListCache(2, time.Minute)
+	c.Set("first", "user", lists("fast", "a"))
+	c.Set("second", "user", lists("fast", "b"))
+	c.InvalidateInstallation("first")
+	got, ok := c.Get("user")
+	require.True(t, ok)
+	assert.Equal(t, lists("fast", "b"), got)
+	c.InvalidateInstallation("second")
+	_, ok = c.Get("user")
+	assert.False(t, ok)
+}

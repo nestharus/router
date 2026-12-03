@@ -24,8 +24,13 @@ func CacheControlClientMessage(err error) string {
 const anthropicCacheControlCapacity = 4
 
 func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byte, error) {
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("decode Anthropic cache policy: invalid JSON")
+	}
 	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&request); err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
 	count, err := validateAnthropicCacheControls(request)
@@ -147,8 +152,13 @@ func dropUnsupportedCacheControlFields(body []byte, firstParty bool, beta string
 	if !bytes.Contains(body, []byte(`"scope"`)) && !bytes.Contains(body, []byte(`"evict_on_complete"`)) {
 		return body, nil
 	}
+	if !json.Valid(body) {
+		return nil, fmt.Errorf("decode Anthropic cache policy: invalid JSON")
+	}
 	var request map[string]any
-	if err := json.Unmarshal(body, &request); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&request); err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
 	dropped := false

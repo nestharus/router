@@ -1887,10 +1887,14 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 			}
 		}
 	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$")
+	budget := newSchemaExpansionBudget()
+	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", &budget, 0)
 }
 
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string) (any, error) {
+func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, budget *schemaExpansionBudget, depth int) (any, error) {
+	if !budget.consume(v, depth) {
+		return nil, fmt.Errorf("%w: schema exceeds expansion limit", ErrGeminiSchemaIncompatible)
+	}
 	switch node := v.(type) {
 	case map[string]any:
 		if ref, ok := node["$ref"].(string); ok {
@@ -1903,7 +1907,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
 			}
 			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path)
+			resolved, err := resolveGeminiSchemaRefs(target, defs, visiting, path, budget, depth+1)
 			delete(visiting, name)
 			return resolved, err
 		}
@@ -1912,7 +1916,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 			if key == "$defs" || key == "definitions" {
 				continue
 			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key)
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key, budget, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -1922,7 +1926,7 @@ func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]str
 	case []any:
 		out := make([]any, len(node))
 		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i))
+			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i), budget, depth+1)
 			if err != nil {
 				return nil, err
 			}

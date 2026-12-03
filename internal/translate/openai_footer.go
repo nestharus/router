@@ -127,6 +127,19 @@ func (w *OpenAIRoutingFooterWriter) emitCoalescedWithFooter(finishChunk []byte) 
 		w.emitFooterChunk(finishChunk)
 		return
 	}
+	firstChoice := gjson.GetBytes(finishOnly, "choices.0")
+	finishOnly, err = sjson.SetRawBytes(finishOnly, "choices", []byte("["+firstChoice.Raw+"]"))
+	if err != nil {
+		w.writeData(finishChunk)
+		w.emitFooterChunk(finishChunk)
+		return
+	}
+	contentChunk, err = sjson.DeleteBytes(contentChunk, "usage")
+	if err != nil {
+		w.writeData(finishChunk)
+		w.emitFooterChunk(finishChunk)
+		return
+	}
 	w.writeData(contentChunk)
 	w.emitFooterChunk(finishChunk)
 	w.writeData(finishOnly)

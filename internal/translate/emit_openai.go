@@ -279,9 +279,25 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 
 	writeOpenAIMaxTokensFromAnthropic(jw, body, opts)
 
-	if forced := resolveReasoningEffortFor(opts); forced != "" && opts.Capabilities.Supports(router.CapReasoning) && reasoningEffortAcceptedOnChatCompletions(opts, hasNonEmptyTools(body)) {
-		jw.Key("reasoning_effort")
-		jw.Str(forced)
+	if opts.Capabilities.Supports(router.CapReasoning) && reasoningEffortAcceptedOnChatCompletions(opts, hasNonEmptyTools(body)) {
+		effort := resolveReasoningEffortFor(opts)
+		if effort == "" {
+			intent := ParseReasoningIntent(FormatAnthropic, body)
+			switch intent.Kind {
+			case ReasoningLevel:
+				effort = ClampReasoningLevel(opts.Capabilities, intent.Level)
+			case ReasoningBudget:
+				effort = ClampReasoningLevel(opts.Capabilities, effortForBudget(intent.BudgetTokens))
+			case ReasoningDisabled:
+				if caps := opts.Capabilities.Reasoning(); caps.AlwaysOn && len(caps.Levels) > 0 {
+					effort = caps.Levels[0]
+				}
+			}
+		}
+		if effort != "" {
+			jw.Key("reasoning_effort")
+			jw.Str(effort)
+		}
 	}
 
 	if opts.IncludeStreamUsage && gjson.GetBytes(body, "stream").Bool() {
@@ -752,42 +768,71 @@ func inlineSchemaDefs(node any) any {
 	if len(defs) == 0 {
 		return node
 	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
-	return resolved
+	budget := newSchemaExpansionBudget()
+	resolved, ok := resolveSchemaRefs(node, defs, map[string]struct{}{}, &budget, 0)
+	if !ok {
+		return node
+	}
+	result, ok := resolved.(map[string]any)
+	if !ok {
+		return resolved
+	}
+	if !budget.retainedRef {
+		delete(result, "$defs")
+		delete(result, "definitions")
+	} else {
+		for _, key := range []string{"$defs", "definitions"} {
+			if definition, exists := root[key]; exists {
+				result[key] = definition
+			}
+		}
+	}
+	return result
 }
 
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
+func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaExpansionBudget, depth int) (any, bool) {
+	if !budget.consume(node, depth) {
+		return nil, false
+	}
 	switch v := node.(type) {
 	case map[string]any:
 		if ref, ok := v["$ref"].(string); ok {
 			name := strings.TrimPrefix(ref, "#/")
-			if _, cycle := visited[name]; cycle {
-				return v
-			}
-			target, ok := defs[name]
-			if !ok {
-				return v
+			_, cycle := visited[name]
+			target, found := defs[name]
+			if cycle || !found {
+				budget.retainedRef = true
+				return v, true
 			}
 			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
+			out, ok := resolveSchemaRefs(target, defs, visited, budget, depth+1)
 			delete(visited, name)
-			return out
+			return out, ok
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
+			if k == "$defs" || k == "definitions" {
+				continue
+			}
+			resolved, ok := resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[k] = resolved
 		}
-		return out
+		return out, true
 	case []any:
 		out := make([]any, len(v))
 		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
+			resolved, ok := resolveSchemaRefs(child, defs, visited, budget, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[i] = resolved
 		}
-		return out
+		return out, true
 	default:
-		return v
+		return v, true
 	}
 }
 

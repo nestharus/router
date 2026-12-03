@@ -1202,6 +1202,20 @@ func sanitizeAnthropicSchema(v any) any {
 			if k == "pattern" {
 				continue
 			}
+			switch k {
+			case "properties", "patternProperties", "$defs", "definitions", "dependentSchemas":
+				if schemas, ok := child.(map[string]any); ok {
+					mapped := make(map[string]any, len(schemas))
+					for name, schema := range schemas {
+						mapped[name] = sanitizeAnthropicSchema(schema)
+					}
+					out[k] = mapped
+					continue
+				}
+			case "default", "examples", "enum", "const":
+				out[k] = child
+				continue
+			}
 			out[k] = sanitizeAnthropicSchema(child)
 		}
 		return out

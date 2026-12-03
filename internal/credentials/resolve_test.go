@@ -128,3 +128,22 @@ func TestKeyFirst_LastUsableKeyWins(t *testing.T) {
 	assert.True(t, credentials.KeyFirst(keys[:1], providers.ProviderAnthropic))
 	assert.False(t, credentials.KeyFirst(keys[:1], providers.ProviderOpenAI))
 }
+
+func TestResolveUnfundedKeyFeeUsesAvailableSubscription(t *testing.T) {
+	facts := routerKeyed(requestcontext.RequestFacts{
+		ExternalKeys:          []*auth.ExternalAPIKey{anthropicBYOKKey(auth.FundingPriorityKeyFirst)},
+		AnthropicSubscription: claudeToken,
+		ByokFeeUnpayable:      true,
+	})
+	res := credentials.Resolve(facts, providers.ProviderAnthropic, credentials.Suppression{})
+	assert.True(t, res.Credentials.OAuth)
+}
+
+func TestResolveUnfundedKeyFeeClearsUnavailableCredentials(t *testing.T) {
+	facts := routerKeyed(requestcontext.RequestFacts{
+		ExternalKeys:     []*auth.ExternalAPIKey{anthropicBYOKKey(auth.FundingPriorityKeyFirst)},
+		ByokFeeUnpayable: true,
+	})
+	res := credentials.Resolve(facts, providers.ProviderAnthropic, credentials.Suppression{})
+	assert.Equal(t, credentials.Resolution{Clear: true}, res)
+}

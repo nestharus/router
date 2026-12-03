@@ -243,7 +243,10 @@ func geminiFunctionCallPart(id, name, arguments string) map[string]any {
 	var args any = map[string]any{}
 	if strings.TrimSpace(arguments) != "" {
 		var parsed map[string]any
-		if json.Unmarshal([]byte(arguments), &parsed) == nil {
+		if gjson.Valid(arguments) && gjson.Parse(arguments).IsObject() {
+			decoder := json.NewDecoder(strings.NewReader(arguments))
+			decoder.UseNumber()
+			_ = decoder.Decode(&parsed)
 			args = parsed
 		}
 	}

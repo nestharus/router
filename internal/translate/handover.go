@@ -136,7 +136,7 @@ func (e *RequestEnvelope) rewriteOpenAIForHandover(summary string) int {
 	systems := make([]string, 0)
 	others := make([]string, 0, len(all))
 	for _, m := range all {
-		if m.Get("role").String() == "system" {
+		if role := m.Get("role").String(); role == "system" || role == "developer" {
 			systems = append(systems, m.Raw)
 			continue
 		}
@@ -202,7 +202,7 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 	systems := make([]string, 0)
 	others := make([]gjson.Result, 0, len(all))
 	for _, m := range all {
-		if m.Get("role").String() == "system" {
+		if role := m.Get("role").String(); role == "system" || role == "developer" {
 			systems = append(systems, m.Raw)
 			continue
 		}

@@ -146,6 +146,7 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 	for key, session := range sessions {
 		people[key[0]].Sessions = append(people[key[0]].Sessions, *session)
 	}
+	costs := make(map[string]float64, len(order))
 	out := make([]dashboardDrillDownPerson, 0, len(order))
 	for _, id := range order {
 		person := people[id]
@@ -153,22 +154,18 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 			return b.StartedAt.Compare(a.StartedAt)
 		})
 		person.SessionCount = len(person.Sessions)
+		for _, session := range person.Sessions {
+			for _, model := range session.Models {
+				costs[id] += model.CatalogCostUSD
+			}
+		}
 		if len(person.Sessions) > drillDownSessionsPerPerson {
 			person.Sessions = person.Sessions[:drillDownSessionsPerPerson]
 		}
 		out = append(out, *person)
 	}
-	personCost := func(person dashboardDrillDownPerson) float64 {
-		var total float64
-		for _, session := range person.Sessions {
-			for _, model := range session.Models {
-				total += model.CatalogCostUSD
-			}
-		}
-		return total
-	}
-	slices.SortFunc(out, func(a, b dashboardDrillDownPerson) int {
-		return cmp.Compare(personCost(b), personCost(a))
+	slices.SortStableFunc(out, func(a, b dashboardDrillDownPerson) int {
+		return cmp.Compare(costs[b.ID], costs[a.ID])
 	})
 	return out
 }

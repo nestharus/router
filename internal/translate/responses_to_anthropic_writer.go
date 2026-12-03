@@ -321,7 +321,7 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 	switch responsesItemType(item.Get("type").String()) {
 	case responsesFunctionCallItem:
 		entry := t.toolLedger.Upsert(oi, item.Get("call_id").String(), item.Get("name").String())
-		if entry.Name == "" {
+		if entry.Name == "" || len(t.itemBlocks) != 0 {
 			return nil
 		}
 		if _, exists := t.itemBlocks[oi]; exists {
@@ -382,7 +382,7 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
 	item := gjson.GetBytes(data, "item")
 	if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		return t.emitAcceptedTool(oi)
+		return t.emitClosedTools()
 	}
 	if item.Get("type").String() == "reasoning" {
 		t.captureReasoningSignature(oi, item)
@@ -399,7 +399,10 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
 	}
 	delete(t.itemBlocks, oi)
 	delete(t.itemKind, oi)
-	return t.emitContentBlockStop(idx)
+	if err := t.emitContentBlockStop(idx); err != nil {
+		return err
+	}
+	return t.emitClosedTools()
 }
 
 func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result) error {
@@ -832,9 +835,42 @@ func (t *ResponsesToAnthropicWriter) settleTools(resp gjson.Result) error {
 			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		}
 	}
+	for oi, kind := range t.itemKind {
+		if kind == "tool_use" {
+			if err := t.emitAcceptedTool(oi); err != nil {
+				return err
+			}
+		}
+	}
 	for _, entry := range t.toolLedger.Entries() {
 		if err := t.emitAcceptedTool(entry.SourceIndex); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (t *ResponsesToAnthropicWriter) emitClosedTools() error {
+	for oi, kind := range t.itemKind {
+		if kind != "tool_use" {
+			continue
+		}
+		entry, ok := t.toolLedger.Entry(oi)
+		if !ok || !entry.Closed {
+			return nil
+		}
+		if err := t.emitAcceptedTool(oi); err != nil {
+			return err
+		}
+	}
+	if len(t.itemBlocks) != 0 {
+		return nil
+	}
+	for _, entry := range t.toolLedger.Entries() {
+		if entry.Closed {
+			if err := t.emitAcceptedTool(entry.SourceIndex); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

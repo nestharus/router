@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -80,5 +81,17 @@ func TestDrillDownPeopleGroupsSessionsAndSortsByCost(t *testing.T) {
 	}
 	if got := sessions[0].Models[0]; got.CatalogCostUSD != 0 || got.SubscriptionRequests != 2 {
 		t.Fatalf("subscription pair = %+v, want zero billed cost and 2 subscription requests", got)
+	}
+}
+
+func TestDrillDownPeopleRanksUsingAllSessions(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	rows := []turnrecord.TelemetryDrillDownRow{drillDownRow("smaller", "single", "gpt-5", now, 110, false)}
+	for i := 0; i < 120; i++ {
+		rows = append(rows, drillDownRow("larger", strconv.Itoa(i), "gpt-5", now.Add(time.Duration(i)*time.Minute), 1, false))
+	}
+	people := drillDownPeople(rows)
+	if people[0].ID != "larger" || people[0].SessionCount != 120 || len(people[0].Sessions) != drillDownSessionsPerPerson {
+		t.Fatalf("unexpected ranking or session count: %+v", people[0])
 	}
 }

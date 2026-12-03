@@ -757,6 +757,9 @@ func (t *AnthropicSSETranslator) processFinalOpenAISSETail() error {
 }
 
 func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
+	if t.closed {
+		return nil
+	}
 	_, data := sse.ParseEvent(raw)
 	if len(data) == 0 {
 		return nil

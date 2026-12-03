@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -677,11 +678,10 @@ func TestClientReturnsErrorAfterTransientRetriesExhausted(t *testing.T) {
 }
 
 func TestClientRetriesPastStalledSidecarInstanceWithinBudget(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
-		if attempts == 1 {
+		if attempts.Add(1) == 1 {
 			<-release
 			return
 		}
@@ -700,14 +700,14 @@ func TestClientRetriesPastStalledSidecarInstanceWithinBudget(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "model-a", result.Model)
-	assert.Equal(t, 2, attempts)
+	assert.Equal(t, 2, int(attempts.Load()))
 }
 
 func TestClientReportsAttemptBudgetWhenEveryAttemptStalls(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		<-release
 	}))
 	defer server.Close()
@@ -723,14 +723,14 @@ func TestClientReportsAttemptBudgetWhenEveryAttemptStalls(t *testing.T) {
 	// The proxy degrades on deadline errors, so the attempt bound must not
 	// disguise itself as an ordinary transport failure.
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Equal(t, defaultRouteAttempts, attempts)
+	assert.Equal(t, defaultRouteAttempts, int(attempts.Load()))
 }
 
 func TestClientAttemptBudgetNeverOutlivesDecisionBudget(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		<-release
 	}))
 	defer server.Close()
@@ -745,7 +745,7 @@ func TestClientAttemptBudgetNeverOutlivesDecisionBudget(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(started), 3*time.Second)
-	assert.Equal(t, 1, attempts)
+	assert.Equal(t, 1, int(attempts.Load()))
 }
 
 func TestDeriveAttemptTimeoutLeavesRoomForRetries(t *testing.T) {

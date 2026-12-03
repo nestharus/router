@@ -141,9 +141,6 @@ func sseRecordEnd(buf []byte) int {
 }
 
 func rewriteSSEModel(events []byte, model string) []byte {
-	if !bytes.Contains(events, []byte(`"model"`)) && !bytes.Contains(events, []byte(`"weave_cost"`)) {
-		return events
-	}
 	lines := bytes.Split(events, []byte("\n"))
 	for i, line := range lines {
 		payload, ok := bytes.CutPrefix(line, []byte("data:"))

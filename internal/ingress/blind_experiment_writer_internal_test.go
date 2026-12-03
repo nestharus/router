@@ -216,3 +216,13 @@ func TestUpstreamGatewayWriterHidesRouterSurfacesButKeepsServedModel(t *testing.
 	assert.Empty(t, rec.Header().Get("X-Router-Model"))
 	assert.Empty(t, rec.Header().Get("X-Router-Cost-Usd"))
 }
+
+func TestBlindExperimentWriterPreservesGeminiStreamAlias(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w, finish := WithBlindExperimentWriter(blindExperimentCtx(auth.BlindExperimentArmPassthrough), rec, []byte(`{"model":"gemini-3-pro","contents":[]}`))
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, err := w.Write([]byte(`data: {"candidates":[],"modelVersion":"gemini-3-flash"}` + "\n\n"))
+	require.NoError(t, err)
+	finish()
+	assert.Contains(t, rec.Body.String(), `"modelVersion":"gemini-3-pro"`)
+}

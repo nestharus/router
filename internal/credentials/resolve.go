@@ -22,7 +22,11 @@ type Resolution struct {
 
 func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppression) Resolution {
 	byok := BuildCredentialsMap(facts.ExternalKeys)
-	if byok[provider] != nil && byok[provider].FundingPriority == auth.FundingPriorityKeyFirst && !facts.ByokFeeUnpayable {
+	blockedByok := facts.ByokFeeUnpayable && byok[provider] != nil
+	if facts.ByokFeeUnpayable {
+		byok = nil
+	}
+	if byok[provider] != nil && byok[provider].FundingPriority == auth.FundingPriorityKeyFirst {
 		return Resolution{Credentials: byok[provider]}
 	}
 	suppressed := provider == providers.ProviderAnthropic && skip.Claude ||
@@ -58,7 +62,7 @@ func Resolve(facts requestcontext.RequestFacts, provider string, skip Suppressio
 	if creds != nil {
 		return Resolution{Credentials: creds}
 	}
-	return Resolution{Clear: suppressed}
+	return Resolution{Clear: suppressed || blockedByok}
 }
 
 func KeyFirst(keys []*auth.ExternalAPIKey, provider string) bool {

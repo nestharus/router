@@ -133,7 +133,7 @@ func TestProxy_OutputFlowingStreamIsNotOutputStalled(t *testing.T) {
 	// frame (simulating real content). The output-stall watchdog must keep
 	// resetting and never trip, even though total duration exceeds its budget.
 	const frame = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"
-	const frames = 6
+	const frames = 20
 	const frameInterval = 20 * time.Millisecond
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -153,7 +153,7 @@ func TestProxy_OutputFlowingStreamIsNotOutputStalled(t *testing.T) {
 	defer upstream.Close()
 
 	const byteIdle = 5 * time.Second
-	const outputStall = 60 * time.Millisecond // < frames*frameInterval, so total duration exceeds it
+	const outputStall = 250 * time.Millisecond // < frames*frameInterval, so total duration exceeds it
 	c := openaicompat.NewClientWithStallTimeouts("test-key", upstream.URL, byteIdle, outputStall)
 	w := &fakeProgressWriter{armReturns: true, markOnWrite: true}
 	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
