@@ -612,9 +612,9 @@ func TestClientRejectsUnknownRouteSchema(t *testing.T) {
 }
 
 func TestClientDecideMapsSidecar413ToContextWindowExceeded(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		_, _ = w.Write([]byte("<html><body>Request Entity Too Large</body></html>"))
@@ -628,14 +628,13 @@ func TestClientDecideMapsSidecar413ToContextWindowExceeded(t *testing.T) {
 
 	require.ErrorIs(t, err, policy.ErrContextWindowExceeded)
 	assert.NotContains(t, err.Error(), "decode policy route response")
-	assert.Equal(t, 1, attempts)
+	assert.Equal(t, 1, int(attempts.Load()))
 }
 
 func TestClientRetriesTransientRouteFailureWithoutFallback(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
-		if attempts < 3 {
+		if attempts.Add(1) < 3 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "replica unavailable"})
 			return
@@ -654,13 +653,13 @@ func TestClientRetriesTransientRouteFailureWithoutFallback(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "model-a", result.Model)
-	assert.Equal(t, 3, attempts)
+	assert.Equal(t, 3, int(attempts.Load()))
 }
 
 func TestClientReturnsErrorAfterTransientRetriesExhausted(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"error": "no ready replica"})
 	}))
@@ -674,7 +673,7 @@ func TestClientReturnsErrorAfterTransientRetriesExhausted(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "retries exhausted")
 	assert.Contains(t, err.Error(), "no ready replica")
-	assert.Equal(t, 3, attempts)
+	assert.Equal(t, 3, int(attempts.Load()))
 }
 
 func TestClientRetriesPastStalledSidecarInstanceWithinBudget(t *testing.T) {
@@ -785,9 +784,9 @@ func TestDefaultBudgetFitsASecondFullAttempt(t *testing.T) {
 // TestRetriesExhaustedKeepsBothTheSidecarErrorAndTheDeadline: a sidecar 503 must
 // survive alongside the deadline so the policy-deadline fallback still degrades.
 func TestRetriesExhaustedKeepsBothTheSidecarErrorAndTheDeadline(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		// Slower than the attempt bound derived from the tiny budget below, so
 		// the ladder ends on the parent deadline rather than on a clean status.
 		time.Sleep(150 * time.Millisecond)
@@ -805,7 +804,7 @@ func TestRetriesExhaustedKeepsBothTheSidecarErrorAndTheDeadline(t *testing.T) {
 	assert.Contains(t, err.Error(), "retries exhausted")
 	assert.Contains(t, err.Error(), "hmm inference exceeded its deadline",
 		"the sidecar's own diagnosis must survive the deadline")
-	assert.GreaterOrEqual(t, attempts, 1)
+	assert.GreaterOrEqual(t, int(attempts.Load()), 1)
 	assert.ErrorIs(t, err, context.DeadlineExceeded,
 		"the deadline must stay wrapped so the policy-deadline fallback still degrades")
 }
@@ -993,9 +992,9 @@ func intPointer(value int) *int { return &value }
 func int64Ptr(value int64) *int64 { return &value }
 
 func TestQwenWarmingStopsClassificationRetries(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		calls++
+		calls.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":"qwen_warming","preparation":{"state":"warming","operation_id":"fc-warmup"}}`))
 	}))
@@ -1003,5 +1002,5 @@ func TestQwenWarmingStopsClassificationRetries(t *testing.T) {
 	client := New(server.URL, server.Client(), time.Second)
 	_, err := client.Decide(context.Background(), policy.Query{Strategy: router.StrategyHMMQwen, RouteID: "cold", SchemaVersion: policy.SchemaVersionV4})
 	require.ErrorIs(t, err, policy.ErrClassifierWarming)
-	require.Equal(t, 1, calls, "cold GPU startup should be prepared explicitly, not retried inside classification")
+	require.Equal(t, 1, int(calls.Load()), "cold GPU startup should be prepared explicitly, not retried inside classification")
 }

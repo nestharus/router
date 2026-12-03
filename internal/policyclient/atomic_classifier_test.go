@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,9 +77,9 @@ func TestAtomicClassifierFailsClosed(t *testing.T) {
 }
 
 func TestAtomicClassifierRejectsRedirectAndCancellation(t *testing.T) {
-	var calls int
+	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		w.Header().Set("Location", "https://example.invalid/steal")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
@@ -87,10 +88,10 @@ func TestAtomicClassifierRejectsRedirectAndCancellation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.Classify(context.Background(), router.AtomicClassificationRequest{})
 	require.ErrorIs(t, err, router.ErrClassifierUnavailable)
-	require.Equal(t, 1, calls)
+	require.Equal(t, 1, int(calls.Load()))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = client.Classify(ctx, router.AtomicClassificationRequest{})
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 1, calls)
+	require.Equal(t, 1, int(calls.Load()))
 }

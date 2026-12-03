@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"math"
 	"net"
 	"net/http"
 	"os"
@@ -19,16 +16,13 @@ import (
 
 	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/analytics"
-	"weave-os/router/internal/anthropicfederation"
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/dispatch"
-	"weave-os/router/internal/entra"
 	"weave-os/router/internal/escalationmodal"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/gcsregistry"
@@ -43,12 +37,8 @@ import (
 	"weave-os/router/internal/postgres/poolconfig"
 	servingpostgres "weave-os/router/internal/postgres/serving"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/providers/anthropic"
 	"weave-os/router/internal/providers/cortexagents"
-	googleProvider "weave-os/router/internal/providers/google"
 	providerHTTP "weave-os/router/internal/providers/httputil"
-	openaiProvider "weave-os/router/internal/providers/openai"
-	openaiCompatProvider "weave-os/router/internal/providers/openaicompat"
 	"weave-os/router/internal/proxy"
 	routerpubsub "weave-os/router/internal/pubsub"
 	"weave-os/router/internal/router"
@@ -68,7 +58,6 @@ import (
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/websearch"
-	"weave-os/router/internal/wif"
 
 	_ "time/tzdata"
 
@@ -188,11 +177,6 @@ func main() {
 		panic(err)
 	}
 
-	providerMap := make(map[string]providers.Client)
-	envKeyedProviders := make(map[string]struct{})
-	anthropicPassthroughEligible := false
-	openaiPassthroughEligible := false
-
 	var billingSvc *billing.Service
 	if deploymentMode == server.DeploymentModeManaged {
 		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
@@ -218,231 +202,7 @@ func main() {
 	}
 	byokOnly := deploymentMode == server.DeploymentModeManaged && billingSvc == nil
 
-	anthropicKey := ""
-	if !byokOnly {
-		anthropicKey = config.GetOr("ANTHROPIC_API_KEY", "")
-	}
-	anthropicClient := anthropic.NewClient(anthropicKey, anthropic.DefaultBaseURL, anthropic.WithModelListHTTPClient(discoveryHTTPClient))
-	providerMap[providers.ProviderAnthropic] = anthropicClient
-	switch {
-	case byokOnly:
-		logger.Info("Anthropic provider enabled (BYOK only)", "base_url", anthropic.DefaultBaseURL)
-	case anthropicKey != "":
-		envKeyedProviders[providers.ProviderAnthropic] = struct{}{}
-		logger.Info("Anthropic provider enabled (router key)", "base_url", anthropic.DefaultBaseURL)
-	default:
-		anthropicPassthroughEligible = true
-		logger.Info("Anthropic provider enabled (client auth passthrough)", "base_url", anthropic.DefaultBaseURL)
-	}
-
-	{
-		openaiBaseURL := config.GetOr("OPENAI_BASE_URL", openaiProvider.DefaultBaseURL)
-		openaiKey := ""
-		if !byokOnly {
-			openaiKey = config.GetOr("OPENAI_API_KEY", "")
-		}
-		openaiClient := openaiProvider.NewClientWithModelIDMap(
-			openaiKey,
-			openaiBaseURL,
-			upstreamIDsForProvider(providers.ProviderOpenAI),
-		)
-		openaiClient.SetCodexExtraCreditsAllowed(allowCodexCredits)
-		logger.Info("Codex subscription credit policy configured", "allow_extra_credits", allowCodexCredits)
-		if deploymentMode == server.DeploymentModeSelfHosted {
-			if codexBaseURL := config.GetOr("ROUTER_CODEX_BASE_URL", ""); codexBaseURL != "" {
-				openaiClient.SetCodexBaseURL(codexBaseURL)
-			}
-		}
-		providerMap[providers.ProviderOpenAI] = openaiClient
-		switch {
-		case byokOnly:
-			logger.Info("OpenAI provider enabled (BYOK only)", "base_url", openaiBaseURL)
-		case openaiKey != "":
-			envKeyedProviders[providers.ProviderOpenAI] = struct{}{}
-			logger.Info("OpenAI provider enabled", "base_url", openaiBaseURL)
-		default:
-			openaiPassthroughEligible = true
-			logger.Info("OpenAI provider enabled (client auth passthrough)", "base_url", openaiBaseURL)
-		}
-	}
-
-	{
-		openRouterBaseURL := config.GetOr("OPENROUTER_BASE_URL", openaiCompatProvider.DefaultBaseURL)
-		openRouterPlatformEnabled := deploymentMode == server.DeploymentModeSelfHosted ||
-			config.GetOr("ROUTER_OPENROUTER_PLATFORM_ENABLED", "false") == "true"
-		openRouterKey := ""
-		if !byokOnly && openRouterPlatformEnabled {
-			openRouterKey = config.GetOr("OPENROUTER_API_KEY", "")
-		}
-		openRouterModelIDMap, err := openRouterModelIDs(os.Getenv("ROUTER_MODEL_ID_MAP"))
-		if err != nil {
-			panic(fmt.Sprintf("ROUTER_MODEL_ID_MAP: %v", err))
-		}
-		providerMap[providers.ProviderOpenRouter] = openaiCompatProvider.NewClientWithModelIDMap(
-			openRouterKey,
-			openRouterBaseURL,
-			openRouterModelIDMap,
-			openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient),
-		)
-		switch {
-		case byokOnly:
-			logger.Info("OpenRouter provider enabled (BYOK only)", "base_url", openRouterBaseURL)
-		case openRouterKey != "":
-			envKeyedProviders[providers.ProviderOpenRouter] = struct{}{}
-			logger.Info("OpenRouter provider enabled", "base_url", openRouterBaseURL)
-		case !openRouterPlatformEnabled:
-			logger.Info("OpenRouter provider registered (BYOK only — managed deploys don't use OpenRouter as a platform source; set ROUTER_OPENROUTER_PLATFORM_ENABLED=true to opt in)", "base_url", openRouterBaseURL)
-		default:
-			logger.Info("OpenRouter provider registered (BYOK only — set OPENROUTER_API_KEY for deployment-level use)", "base_url", openRouterBaseURL)
-		}
-	}
-
-	{
-		fireworksBaseURL := config.GetOr("FIREWORKS_BASE_URL", openaiCompatProvider.FireworksBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderFireworks, "Fireworks", "FIREWORKS_API_KEY", fireworksBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderFireworks), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		deepInfraBaseURL := config.GetOr("DEEPINFRA_BASE_URL", openaiCompatProvider.DeepInfraBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderDeepInfra, "DeepInfra", "DEEPINFRA_API_KEY", deepInfraBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderDeepInfra), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		makoraBaseURL := config.GetOr("MAKORA_BASE_URL", openaiCompatProvider.MakoraBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderMakora, "Makora", "MAKORA_API_KEY", makoraBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderMakora), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		togetherBaseURL := config.GetOr("TOGETHER_BASE_URL", openaiCompatProvider.TogetherBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderTogether, "Together", "TOGETHER_API_KEY", togetherBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderTogether), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		minimaxRegion := config.GetOr("MINIMAX_REGION", "global")
-		minimaxBaseURL := config.GetOr("MINIMAX_BASE_URL", openaiCompatProvider.MiniMaxBaseURL(minimaxRegion))
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderMiniMax, "MiniMax", "MINIMAX_API_KEY", minimaxBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderMiniMax), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		xaiBaseURL := config.GetOr("XAI_BASE_URL", openaiCompatProvider.XAIBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderXAI, "XAI", "XAI_API_KEY", xaiBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		metaBaseURL := config.GetOr("META_BASE_URL", openaiCompatProvider.MetaBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderMeta, "Meta", "META_API_KEY", metaBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		waferBaseURL := config.GetOr("WAFER_BASE_URL", openaiCompatProvider.WaferBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderWafer, "Wafer", "WAFER_API_KEY", waferBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderWafer), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient)).
-					WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}})
-			})
-	}
-
-	{
-		waferAnthropicKey := ""
-		if !byokOnly {
-			waferAnthropicKey = config.GetOr(providers.APIKeyEnvVar(providers.ProviderWaferAnthropic), "")
-		}
-		waferMessagesBaseURL := anthropic.WaferMessagesBaseURL
-		providerMap[providers.ProviderWaferAnthropic] = anthropic.NewClient(
-			waferAnthropicKey, waferMessagesBaseURL,
-			anthropic.WithAuthScheme(anthropic.AuthBearer),
-			anthropic.WithModelListHTTPClient(discoveryHTTPClient)).
-			WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}}).
-			WithModelIDMap(upstreamIDsForProvider(providers.ProviderWaferAnthropic))
-		if waferAnthropicKey != "" {
-			envKeyedProviders[providers.ProviderWaferAnthropic] = struct{}{}
-			logger.Info("Wafer Anthropic provider enabled", "base_url", waferMessagesBaseURL)
-		} else {
-			logger.Info("Wafer Anthropic provider registered (BYOK only — set WAFER_API_KEY for deployment-level use)", "base_url", waferMessagesBaseURL)
-		}
-	}
-
-	{
-		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
-		bedrockBaseURL := config.GetOr("BEDROCK_BASE_URL", openaiCompatProvider.BedrockMantleBaseURL(bedrockRegion))
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderBedrock, "Bedrock", "AWS_BEARER_TOKEN_BEDROCK", bedrockBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderBedrock), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			},
-			"region", bedrockRegion)
-	}
-
-	{
-		gatewayBaseURL := config.GetOr("ANTHROPIC_GATEWAY_BASE_URL", "")
-		gatewayToken := ""
-		if !byokOnly && gatewayBaseURL != "" {
-			gatewayToken = config.GetOr(providers.APIKeyEnvVar(providers.ProviderAnthropicGateway), "")
-		}
-		providerMap[providers.ProviderAnthropicGateway] = anthropic.NewClient(
-			gatewayToken, gatewayBaseURL,
-			anthropic.WithAuthScheme(anthropic.AuthBearer),
-			anthropic.WithModelListHTTPClient(discoveryHTTPClient))
-		if gatewayToken != "" {
-			envKeyedProviders[providers.ProviderAnthropicGateway] = struct{}{}
-			logger.Info("Anthropic gateway provider enabled", "base_url", gatewayBaseURL)
-		} else {
-			logger.Info("Anthropic gateway provider registered (BYOK only — set ANTHROPIC_GATEWAY_TOKEN and ANTHROPIC_GATEWAY_BASE_URL for deployment-level use)")
-		}
-	}
-
-	{
-		gatewayBaseURL := config.GetOr("OPENAI_GATEWAY_BASE_URL", "")
-		gatewayToken := ""
-		if !byokOnly && gatewayBaseURL != "" {
-			gatewayToken = config.GetOr(providers.APIKeyEnvVar(providers.ProviderOpenAIGateway), "")
-		}
-		providerMap[providers.ProviderOpenAIGateway] = openaiCompatProvider.NewGatewayClient(gatewayToken, gatewayBaseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-		if gatewayToken != "" {
-			envKeyedProviders[providers.ProviderOpenAIGateway] = struct{}{}
-			logger.Info("OpenAI gateway provider enabled", "base_url", gatewayBaseURL)
-		} else {
-			logger.Info("OpenAI gateway provider registered (BYOK only — set OPENAI_GATEWAY_TOKEN and OPENAI_GATEWAY_BASE_URL for deployment-level use)")
-		}
-	}
-
-	{
-		googleBaseURL := config.GetOr("GOOGLE_BASE_URL", googleProvider.NativeBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderGoogle, "Google (Gemini) native", "GOOGLE_API_KEY", googleBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return googleProvider.NewNativeClient(key, baseURL).WithCloudCodeBaseURL(config.GetOr("ANTIGRAVITY_CLOUD_CODE_URL", googleProvider.CloudCodeBaseURL))
-			})
-	}
+	providerMap, envKeyedProviders, anthropicClient, anthropicPassthroughEligible, openaiPassthroughEligible := buildDeploymentProviders(logger, discoveryHTTPClient, deploymentMode, byokOnly, allowCodexCredits)
 
 	availableProviders := make(map[string]struct{}, len(providerMap))
 	for name := range providerMap {
@@ -1164,164 +924,6 @@ func main() {
 	apm.ShutdownWithContext(apmCtx)
 }
 
-func subscriptionCandidateSignal(snapshot usage.Snapshot, now time.Time) subscriptions.CandidateSignal {
-	if snapshot.OverageInUse {
-		signal := subscriptions.CandidateSignal{Observed: true, Billable: true, UsedFraction: 1}
-		if snapshot.UnifiedResetAt.After(now) {
-			signal.ResetAt = snapshot.UnifiedResetAt
-		}
-		signal.ObservedAt = snapshot.ObservedAt
-		return signal
-	}
-
-	signal := subscriptions.CandidateSignal{Exhausted: snapshot.ExhaustedAsOf(now), ObservedAt: snapshot.ObservedAt}
-	for _, window := range []usage.Window{snapshot.Primary, snapshot.Secondary} {
-		if math.IsNaN(window.UsedPercent) || math.IsInf(window.UsedPercent, 0) || window.UsedPercent < 0 || window.UsedPercent > 1 {
-			return subscriptions.CandidateSignal{}
-		}
-		if window.WindowMinutes <= 0 && window.UsedPercent <= 0 {
-			continue
-		}
-		resetAt := window.ResetAt
-		if resetAt.IsZero() && window.WindowMinutes > 0 {
-			observedAt := window.ObservedAt
-			if observedAt.IsZero() {
-				observedAt = snapshot.ObservedAt
-			}
-			resetAt = observedAt.Add(time.Duration(window.WindowMinutes) * time.Minute)
-		}
-		if !resetAt.IsZero() && !resetAt.After(now) {
-			continue
-		}
-		if !signal.Observed || window.UsedPercent > signal.UsedFraction {
-			signal.Observed = true
-			signal.UsedFraction = window.UsedPercent
-		}
-		if resetAt.After(now) && (signal.ResetAt.IsZero() || resetAt.Before(signal.ResetAt)) {
-			signal.ResetAt = resetAt
-		}
-	}
-	return signal
-}
-
-func buildEntraTokenSource(logger *slog.Logger) auth.EntraTokenSource {
-	logger.Debug("Microsoft Entra client credentials token source initialized")
-	entraClient := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	return entra.NewClientCredentialsSource(entraClient, time.Now)
-}
-
-func buildWIFTokenSource(logger *slog.Logger) auth.WIFTokenSource {
-	provider := strings.ToUpper(strings.TrimSpace(config.GetOr("ROUTER_WIF_PROVIDER", "")))
-	audience := config.GetOr("ROUTER_WIF_AUDIENCE", auth.WIFAudience)
-	switch provider {
-	case "":
-		return nil
-	case auth.WIFProviderGCP:
-		logger.Info("Workload identity federation enabled", "provider", provider, "audience", audience)
-		return wif.NewGoogleTokenSource(audience)
-	case auth.WIFProviderOIDC:
-		path := config.GetOr("ROUTER_WIF_OIDC_TOKEN_FILE", "")
-		if path == "" {
-			err := fmt.Errorf("ROUTER_WIF_PROVIDER=%s requires ROUTER_WIF_OIDC_TOKEN_FILE", provider)
-			logger.Error("Refusing to boot with incomplete workload identity configuration", "err", err)
-			panic(err)
-		}
-		logger.Info("Workload identity federation enabled", "provider", provider, "token_file", path)
-		return wif.NewFileTokenSource(path)
-	default:
-		err := fmt.Errorf("invalid ROUTER_WIF_PROVIDER %q (expected %q or %q)", provider, auth.WIFProviderGCP, auth.WIFProviderOIDC)
-		logger.Error("Refusing to boot with invalid workload identity provider", "err", err)
-		panic(err)
-	}
-}
-
-func parseEnvInt(key string, fallback int) int {
-	return parseEnvIntAtLeast(key, fallback, 1)
-}
-
-func parseEnvNonNegativeInt(key string, fallback int) int {
-	return parseEnvIntAtLeast(key, fallback, 0)
-}
-
-func parseEnvIntAtLeast(key string, fallback, minimum int) int {
-	raw := config.GetOr(key, "")
-	if raw == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < minimum {
-		observability.Get().Warn("Invalid env var; using default", "key", key, "value", raw, "default", fallback)
-		return fallback
-	}
-	return n
-}
-
-func proxyRoutableModels(generic, providers map[string]struct{}, hmmWired bool) map[string]struct{} {
-	if !hmmWired {
-		return generic
-	}
-	out := catalog.HMMRoutingTargetSet(providers)
-	if len(generic) == 0 {
-		return out
-	}
-	for m := range generic {
-		out[m] = struct{}{}
-	}
-	return out
-}
-
-func parseEnvFloat(key string, fallback float64) float64 {
-	raw := config.GetOr(key, "")
-	if raw == "" {
-		return fallback
-	}
-	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		observability.Get().Warn("Invalid env var; using default", "key", key, "value", raw, "default", fallback)
-		return fallback
-	}
-	return v
-}
-
-func sseKeepaliveInterval() time.Duration {
-	const defaultSec = 15
-	raw := config.GetOr("ROUTER_SSE_KEEPALIVE_INTERVAL_SECONDS", "")
-	if raw == "" {
-		return defaultSec * time.Second
-	}
-	sec, err := strconv.Atoi(raw)
-	if err != nil || sec < 0 {
-		observability.Get().Warn("Invalid env var; using default", "key", "ROUTER_SSE_KEEPALIVE_INTERVAL_SECONDS", "value", raw, "default", defaultSec)
-		return defaultSec * time.Second
-	}
-	return time.Duration(sec) * time.Second
-}
-
-func parseEnvDurationMs(key string, fallback time.Duration) time.Duration {
-	raw := config.GetOr(key, "")
-	if raw == "" {
-		return fallback
-	}
-	ms, err := strconv.Atoi(raw)
-	if err != nil || ms <= 0 {
-		observability.Get().Warn("Invalid env var; using default", "key", key, "value", raw, "default_ms", fallback.Milliseconds())
-		return fallback
-	}
-	return time.Duration(ms) * time.Millisecond
-}
-
-func parseEnvAttemptTimeoutMs(fallback time.Duration) time.Duration {
-	if ms, err := strconv.Atoi(config.GetOr(hmmAttemptTimeoutEnv, "")); err == nil && ms == 0 {
-		return 0
-	}
-	return parseEnvDurationMs(hmmAttemptTimeoutEnv, fallback)
-}
-
 func safeGo(logger *slog.Logger, name string, fn func()) {
 	go func() {
 		defer func() {
@@ -1351,117 +953,6 @@ func cortexWebSearch(logger *slog.Logger) websearch.Executor {
 	return cortexagents.NewClient(config.GetOr("ANTHROPIC_GATEWAY_BASE_URL", ""), opts...)
 }
 
-func resolveDefaultBaselineModel() string {
-	v, ok := os.LookupEnv("ROUTER_DEFAULT_BASELINE_MODEL")
-	if !ok {
-		return "claude-sonnet-4-5"
-	}
-	return strings.TrimSpace(v)
-}
-
-func resolveCompactionModel(summarizerProvider string) (string, error) {
-	m := strings.TrimSpace(config.GetOr("ROUTER_COMPACTION_MODEL", policy.PrecompactionDefaultModel))
-	if m == "" {
-		return policy.PrecompactionDefaultModel, nil
-	}
-	if _, ok := catalog.ResolveBinding(m, map[string]struct{}{summarizerProvider: {}}); !ok {
-		return "", fmt.Errorf("ROUTER_COMPACTION_MODEL %q has no %s catalog binding", m, summarizerProvider)
-	}
-	return m, nil
-}
-
-func resolveHardPinModel() (provider, model string, resolutionErr error) {
-	configuredModel := strings.TrimSpace(config.GetOr("ROUTER_HARD_PIN_MODEL", ""))
-	configuredProvider := strings.TrimSpace(config.GetOr("ROUTER_HARD_PIN_PROVIDER", ""))
-	if configuredModel != "" {
-		if configuredProvider == "" {
-			configuredProvider = policy.UtilityHardPinDefaultProvider
-		}
-		return configuredProvider, configuredModel, nil
-	}
-	if configuredProvider != "" {
-		return "", "", errors.New("ROUTER_HARD_PIN_PROVIDER requires ROUTER_HARD_PIN_MODEL")
-	}
-	return policy.UtilityHardPinDefaultProvider, policy.UtilityHardPinDefaultModel, nil
-}
-
-func registerDeploymentKeyedProvider(
-	providerMap map[string]providers.Client,
-	envKeyedProviders map[string]struct{},
-	logger *slog.Logger,
-	name, displayName, keyEnvVar, baseURL string,
-	byokOnly bool,
-	newClient func(key, baseURL string) providers.Client,
-	extraLogAttrs ...any,
-) {
-	key := ""
-	if !byokOnly {
-		key = config.GetOr(keyEnvVar, "")
-	}
-	providerMap[name] = newClient(key, baseURL)
-	switch {
-	case byokOnly:
-		logger.Info(displayName+" provider enabled (BYOK only)", "base_url", baseURL)
-	case key != "":
-		envKeyedProviders[name] = struct{}{}
-		logger.Info(displayName+" provider enabled", append([]any{"base_url", baseURL}, extraLogAttrs...)...)
-	default:
-		logger.Info(displayName+" provider registered (BYOK only — set "+keyEnvVar+" for deployment-level use)", "base_url", baseURL)
-	}
-}
-
-func openRouterModelIDs(raw string) (map[string]string, error) {
-	overrides, err := config.ParseModelIDMap(raw)
-	if err != nil {
-		return nil, err
-	}
-	ids := upstreamIDsForProvider(providers.ProviderOpenRouter)
-	if ids == nil {
-		return overrides, nil
-	}
-	maps.Copy(ids, overrides)
-	return ids, nil
-}
-
-func upstreamIDsForProvider(provider string) map[string]string {
-	out := make(map[string]string)
-	for _, m := range catalog.Models {
-		for _, b := range m.Providers {
-			if b.Provider == provider && b.UpstreamID != "" {
-				out[m.ID] = b.UpstreamID
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 type escalationStateSweeper interface {
 	SweepExpired(context.Context) error
-}
-
-func buildAnthropicFederationTokenSource(deploymentMode server.DeploymentMode) auth.AnthropicFederationTokenSource {
-	tokenFile := config.GetOr("ANTHROPIC_IDENTITY_TOKEN_FILE", "")
-	identityToken := wif.GoogleIdentityToken
-	if tokenFile != "" {
-		identityToken = func(ctx context.Context, _ string) (string, error) {
-			return wif.ReadAnthropicIdentityToken(ctx, tokenFile)
-		}
-	}
-	client := &http.Client{Timeout: 15 * time.Second}
-	source := anthropicfederation.NewSource(client, identityToken, time.Now)
-	if deploymentMode != server.DeploymentModeManaged {
-		return source
-	}
-	bindingsJSON, err := base64.StdEncoding.DecodeString(config.GetOr("ROUTER_ANTHROPIC_FEDERATION_BINDINGS_B64", "e30="))
-	if err != nil {
-		panic("invalid base64 managed Anthropic federation bindings")
-	}
-	bindings, err := anthropicfederation.ParseInstallationBindings(string(bindingsJSON))
-	if err != nil {
-		panic(fmt.Errorf("invalid managed Anthropic federation configuration: %w", err))
-	}
-	return source.RequireInstallationBindings(bindings)
 }
