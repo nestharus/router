@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import time
 from collections import OrderedDict
@@ -57,10 +58,14 @@ def _env_float(name: str, default: float) -> float:
     if raw is None:
         return default
     try:
-        return float(raw)
+        value = float(raw)
     except ValueError:
         log.warning("ignoring non-numeric %s=%r", name, raw)
         return default
+    if not math.isfinite(value):
+        log.warning("ignoring non-finite %s=%r", name, raw)
+        return default
+    return value
 
 
 def infer_deadline_seconds() -> float | None:
