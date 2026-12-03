@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 
-import { Icon, type IconType } from "../atoms/Icon";
+import { Icon, type IconType } from "../atoms/Icon/Icon";
 import { Text } from "../atoms/Text";
 import { SidebarNavButton } from "./SidebarNavButton";
 import { SidebarNavIcon } from "./SidebarNavIcon";

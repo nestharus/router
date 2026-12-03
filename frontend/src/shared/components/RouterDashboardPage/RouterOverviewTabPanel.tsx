@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 
-import { RouterMetricGroup, RouterMetricType } from "../../data";
-import { ChartFillPattern, ChartSeriesType } from "../Chart";
+import { RouterMetricGroup, RouterMetricType } from "../../data/metricSeries";
+import { ChartFillPattern, ChartSeriesType } from "../Chart/types";
 import { type UseDashboardFiltersResult } from "../DashboardPageFilters";
 import { ResponsiveGrid } from "../ResponsiveGrid";
 import {

@@ -2,9 +2,9 @@
 
 import { usePathname } from "next/navigation";
 
-import { Icon, type IconType } from "../atoms/Icon";
-import { Button } from "../molecules/Button";
-import { Appearance } from "../types";
+import { Icon, type IconType } from "../atoms/Icon/Icon";
+import { Button } from "../molecules/Button/Button";
+import { Appearance } from "../types/appearance";
 import { SidebarNavButton } from "./SidebarNavButton";
 import { SidebarNavIcon } from "./SidebarNavIcon";
 

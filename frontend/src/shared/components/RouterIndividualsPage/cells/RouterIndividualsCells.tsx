@@ -4,9 +4,9 @@ import { tz } from "@date-fns/tz";
 import { type HeaderContext } from "@tanstack/react-table";
 import { format, formatDistanceToNowStrict } from "date-fns";
 
-import { type RouterActivityPoint, type RouterIndividualModelMix } from "../../../data";
+import { type RouterActivityPoint, type RouterIndividualModelMix } from "../../../data/individuals";
 import { modelColorTokens } from "../../../objects/RouterModelFamily";
-import { AccountChartColorToken } from "../../../tools/chartColors";
+import { AccountChartColorToken } from "../../../tools/chartColors/palette";
 import { cn } from "../../../tools/cn";
 import {
   formatBigDecimal,

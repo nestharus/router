@@ -1,13 +1,16 @@
 "use client";
 
-import { isUnavailable, useRouterDashboardDataSource } from "../../data";
+import { isUnavailable } from "../../data/availability";
+import { useRouterDashboardDataSource } from "../../data/RouterDashboardDataProvider";
 import { RouterDashboardSlot, RouterDashboardSlotName } from "../../slots";
 import { Text } from "../atoms/Text";
-import { DashboardPageFilters, useDashboardFilters } from "../DashboardPageFilters";
+import { DashboardPageFilters } from "../DashboardPageFilters/DashboardPageFilters";
+import { useDashboardFilters } from "../DashboardPageFilters/useDashboardFilters";
 import { Page } from "../Page";
 import { PageHeader } from "../PageHeader";
 import { RouterConnectHrefProvider } from "../RouterConnectEmptyState";
-import { RouterOverviewTab, RouterOverviewTabs, useRouterOverviewTab } from "../RouterOverviewTabs";
+import { RouterOverviewTab } from "../RouterOverviewTabs/routerOverviewTab";
+import { RouterOverviewTabs, useRouterOverviewTab } from "../RouterOverviewTabs/RouterOverviewTabs";
 import { RouterOverviewTabPanel } from "./RouterOverviewTabPanel";
 
 /** The Router cost & savings dashboard: header, overview tabs, filters and the active tab's cards. */

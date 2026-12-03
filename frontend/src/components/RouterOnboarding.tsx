@@ -29,7 +29,6 @@ const ONBOARDING_KEY_NAME = "Onboarding key";
 
 // Stand-in for the bearer token in a command shown to someone who already has
 // a key: the raw token exists only at issuance and can't be recovered here.
-const KEY_PLACEHOLDER = "<YOUR_ROUTER_KEY>";
 
 type StepID = "setup" | "harness" | "scope" | "install";
 
@@ -329,8 +328,8 @@ function InstallStep({
         </Text>
         <Text className="text-xs text-muted-foreground">
           {token != null
-            ? `Paste this into your terminal. It points ${selected.label} at this router with your key already inlined.`
-            : `Paste this into your terminal after swapping in your key. It points ${selected.label} at this router.`}
+            ? `Paste this into your terminal, then enter your new router key at the installer prompt. It points ${selected.label} at this router.`
+            : `Paste this into your terminal, then enter your router key at the installer prompt. It points ${selected.label} at this router.`}
         </Text>
       </div>
 
@@ -340,7 +339,7 @@ function InstallStep({
           <Text className="text-2xs text-muted-foreground">Preparing install command…</Text>
         ) : (
           <CopyBlock
-            value={installCommand(harnessID, scope, token ?? KEY_PLACEHOLDER, origin, shell)}
+            value={installCommand(harnessID, scope, origin, shell)}
             title="Copy install command"
           />
         )}
@@ -360,8 +359,8 @@ function InstallStep({
         // ask for, the command ships with a placeholder to fill in.
         <Text className="text-2xs text-muted-foreground">
           {hasExistingKey
-            ? `Replace ${KEY_PLACEHOLDER} with an existing router key, or issue a new one from Settings.`
-            : `Replace ${KEY_PLACEHOLDER} with your router key.`}
+            ? "Enter an existing router key when prompted, or issue a new one from Settings."
+            : "Enter your router key when prompted."}
         </Text>
       )}
 

@@ -8,14 +8,14 @@ import {
   useHasRouterDashboardSlot,
 } from "../../slots";
 import { cn } from "../../tools/cn";
-import { Icon } from "../atoms/Icon";
+import { Icon } from "../atoms/Icon/Icon";
 import { Kbd } from "../atoms/Kbd";
-import { Button } from "../molecules/Button";
+import { Button } from "../molecules/Button/Button";
 import { Command } from "../molecules/Command";
 import { Popover } from "../molecules/Popover";
 import { Tooltip } from "../molecules/Tooltip";
 import { Page } from "../Page";
-import { Appearance } from "../types";
+import { Appearance } from "../types/appearance";
 import { FilterPill } from "./FilterPill";
 import {
   DATE_RANGES,

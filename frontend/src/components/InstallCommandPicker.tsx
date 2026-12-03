@@ -24,19 +24,7 @@ const SCOPES: { value: InstallScope; label: string; icon: typeof User }[] = [
   { value: "project", label: "This project", icon: GitBranch },
 ];
 
-interface InstallCommandPickerProps {
-  /** Raw bearer token to inline into the command. */
-  token: string;
-}
-
-/**
- * Harness tabs on top, then the one command to run. The harness choice comes
- * first because it's the only decision the user actually has to make — a
- * freshly minted token is useless until it's paired with the right installer
- * invocation, and burying that behind an endpoint block and an uninstall
- * section is what made the old reveal unreadable.
- */
-export function InstallCommandPicker({ token }: InstallCommandPickerProps) {
+export function InstallCommandPicker() {
   const [harnessID, setHarnessID] = useState<HarnessID>("claude");
   const [scope, setScope] = useState<InstallScope>("user");
   const [shell, setShell] = useState(defaultInstallShell);
@@ -91,13 +79,16 @@ export function InstallCommandPicker({ token }: InstallCommandPickerProps) {
         {scope === "project" ? selected.projectDetail : selected.detail}
       </Text>
 
+      <Text className="text-2xs text-muted-foreground">
+        Copy the command, then paste your router key when the installer prompts for it.
+      </Text>
       <InstallShellPicker shell={shell} onChange={setShell} />
 
       {origin === "" ? (
         <Text className="text-2xs text-muted-foreground">Preparing install command…</Text>
       ) : (
         <CopyBlock
-          value={installCommand(harnessID, scope, token, origin, shell)}
+          value={installCommand(harnessID, scope, origin, shell)}
           title="Copy install command"
         />
       )}

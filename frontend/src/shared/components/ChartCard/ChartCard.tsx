@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import { cn } from "../../tools/cn";
-import { Text } from "../atoms/Text";
+import { Text } from "../atoms/Text/Text";
 import { Card } from "../molecules/Card";
 import { useChartDashboardLayout } from "./ChartDashboardLayoutContext";
 import { ChartMenu } from "./ChartMenu";

@@ -4,7 +4,6 @@ import asyncio
 import math
 import os
 from collections import OrderedDict
-from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
@@ -13,6 +12,7 @@ import numpy as np
 from .classifier_package import gemini_embeddings
 from .classifier_package.openai_compatible_embeddings import request_embeddings
 from .schemas import EmbeddingContract
+from .embedding_stats import EmbedStats
 
 MAX_CACHE_ITEMS = 8192
 
@@ -159,24 +159,6 @@ async def verify_embedding_contract(
             f"{contract.minimum_cosine_similarity:.8f}"
         )
     return similarity
-
-
-@dataclass(frozen=True, slots=True)
-class EmbedStats:
-    """Per-call cache accounting for one ``CachedEmbedder.embed`` invocation.
-
-    ``fetched`` is the number of texts that actually crossed the network. It is
-    the interesting one: the policy embeds the whole conversation on every turn,
-    so a warm cache should leave only the newest turn(s) to fetch, and a
-    persistently high ``fetched`` means the cache is not doing its job (each
-    process holds its own LRU, so a session spread across instances re-fetches
-    turns another instance already has).
-    """
-
-    requested: int
-    unique: int
-    cached: int
-    fetched: int
 
 
 class CachedEmbedder:

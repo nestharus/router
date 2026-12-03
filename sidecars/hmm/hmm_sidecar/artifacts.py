@@ -200,12 +200,17 @@ def _verify_manifest(root: Path) -> FrozenPackageManifest | dict[str, Any]:
 
 
 def _materialize_archive(archive: Path, package_sha256: str, cache: Path) -> Path:
+    if not archive.is_file():
+        raise FileNotFoundError(f"HMM package not found: {archive}")
+    if sha256_file(archive) != package_sha256:
+        raise ValueError("HMM package digest does not match its cache key")
     root = cache / f"package-{package_sha256}"
     marker = root / ".complete"
     lock_path = cache / f"package-{package_sha256}.lock"
     with lock_path.open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if marker.is_file():
+            _verify_manifest(root)
             return root
         temporary = cache / f"extract-{package_sha256}-{os.getpid()}"
         shutil.rmtree(temporary, ignore_errors=True)

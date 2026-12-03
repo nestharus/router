@@ -5,8 +5,8 @@ from typing import Any
 
 from . import SCHEMA_VERSION
 from .artifacts import FrozenArtifacts
-from .embeddings import EmbedStats
-from .policy import RouteTimings
+from .embedding_stats import EmbedStats
+from .route_timings import RouteTimings
 from .classifier_package.serving import PackageClassifier
 from .schemas import ClassificationResult
 
@@ -27,14 +27,16 @@ class PackagePolicy:
         started = time.perf_counter()
         readout, infer = await self.runtime.classify(payload)
         total_ms = (time.perf_counter() - started) * 1000.0
-        fetched = int(infer.embed_cache_misses)
-        cached = int(infer.embed_cache_hits)
+        fetched = int(infer.embed_cache_misses) if infer is not None else 0
+        cached = int(infer.embed_cache_hits) if infer is not None else 0
         timings = RouteTimings.build(
             started=started,
-            sequence_ms=float(infer.documents_ms),
-            embed_ms=float(infer.embed_ms),
-            hmm_ms=float(infer.posterior_ms),
-            classifier_ms=max(total_ms - float(infer.total_ms), 0.0),
+            sequence_ms=float(infer.documents_ms) if infer is not None else 0.0,
+            embed_ms=float(infer.embed_ms) if infer is not None else 0.0,
+            hmm_ms=float(infer.posterior_ms) if infer is not None else 0.0,
+            classifier_ms=(
+                max(total_ms - float(infer.total_ms), 0.0) if infer is not None else 0.0
+            ),
             turns=readout.turns,
             stats=EmbedStats(
                 requested=cached + fetched,

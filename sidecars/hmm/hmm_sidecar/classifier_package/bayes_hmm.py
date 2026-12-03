@@ -122,6 +122,39 @@ class BayesianStickyHDPHMM:
             log_likelihood=log_likelihood,
         )
 
+    def _posterior_with_sample(
+        self, x: np.ndarray, sample: _ParameterSample
+    ) -> tuple[np.ndarray, np.ndarray | None, float]:
+        return _forward_backward(
+            x,
+            sample.startprob,
+            sample.transmat,
+            sample.means,
+            sample.variances,
+            covariance_type=self.covariance_type,
+        )
+
+    def forward_filter_steps(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return causal state beliefs and per-observation predictive likelihoods."""
+        sample = self.map_sample()
+        if self.covariance_type != "diagonal":
+            raise ValueError(f"Unsupported covariance_type: {self.covariance_type!r}")
+        emissions = _diag_gaussian_logpdf(x, sample.means, sample.variances)
+        beliefs = np.empty((len(x), len(sample.startprob)), dtype=float)
+        likelihoods = np.empty(len(x), dtype=float)
+        prior = np.log(np.maximum(sample.startprob, 1e-300))
+        log_trans = np.log(np.maximum(sample.transmat, 1e-300))
+        for i, emission in enumerate(emissions):
+            posterior = prior + emission
+            likelihoods[i] = _logsumexp(posterior, axis=0)
+            posterior -= likelihoods[i]
+            beliefs[i] = np.exp(posterior)
+            prior = _logsumexp(posterior[:, None] + log_trans, axis=0)
+        return beliefs, likelihoods
+
+    def self_transition_probabilities(self) -> np.ndarray:
+        return np.diag(self.map_sample().transmat).copy()
+
     def map_sample(self) -> _ParameterSample:
         """Return the retained sample with highest train log likelihood."""
         if not self.parameter_samples_:
@@ -133,9 +166,15 @@ class BayesianStickyHDPHMM:
         return self.parameter_samples_[self.map_sample_index_]
 
     def _select_map_sample(self) -> None:
-        raise NotImplementedError(
-            "unsupported by the served Gemini per-message raw-V5 profile"
-        )
+        scored = [
+            (index, float(sample.log_likelihood))
+            for index, sample in enumerate(self.parameter_samples_)
+            if sample.log_likelihood is not None and np.isfinite(sample.log_likelihood)
+        ]
+        if scored:
+            self.map_sample_index_, self.map_log_likelihood_ = max(
+                scored, key=lambda item: item[1]
+            )
 
 
 # Per-batch byte budgets for the padded forward alphas and for the transient

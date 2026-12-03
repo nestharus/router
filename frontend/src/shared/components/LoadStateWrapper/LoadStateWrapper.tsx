@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useIsMounted } from "../../hooks/useIsMounted";
 import { LoadState } from "../../tools/LoadState";
-import { unreachable } from "../../tools/types";
+import { unreachable } from "../../tools/types/unreachable";
 
 export interface LoadStateWrapperProps<T> {
   /**

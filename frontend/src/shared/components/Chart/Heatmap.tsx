@@ -4,7 +4,7 @@ import chroma from "chroma-js";
 
 import { type CSSProperties, type ReactNode } from "react";
 
-import { ChartColor, ChartContrastColor, ChartContrastColorToken } from "../../tools/chartColors";
+import { ChartColor, ChartContrastColor, ChartContrastColorToken } from "../../tools/chartColors/palette";
 import { cn } from "../../tools/cn";
 import { Tooltip } from "../molecules/Tooltip";
 import { getSequentialIntensityColor } from "./helpers/getSequentialIntensityColor";

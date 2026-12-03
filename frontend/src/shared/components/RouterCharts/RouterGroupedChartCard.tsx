@@ -2,20 +2,21 @@
 
 import { useMemo, useState } from "react";
 
-import { type DateRange, type RouterMetricGroup, type RouterMetricType } from "../../data";
+import { type RouterMetricGroup, type RouterMetricType } from "../../data/metricSeries";
+import { type DateRange } from "../../data/types";
 import { useRouterDrillDown } from "../../data/useRouterDrillDown";
 import { useRouterMetricSeries } from "../../data/useRouterMetricSeries";
 import { formatBigDecimal, formatInteger } from "../../tools/format";
 import { LoadState } from "../../tools/LoadState";
 import { addGranularity, formatInterval, formatTime } from "../../tools/timeGranularity";
+import { Chart } from "../Chart/Chart";
 import {
-  Chart,
   ChartAxisType,
   type ChartData,
   type ChartFillPattern,
   type ChartSeriesConfig,
   ChartSeriesType,
-} from "../Chart";
+} from "../Chart/types";
 import { ChartCard } from "../ChartCard";
 import { type Granularity } from "../DashboardPageFilters/useDashboardFilters";
 import { displayGranularity, previousRange } from "./chartRange";

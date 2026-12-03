@@ -176,15 +176,13 @@ export function RouterKeysPanel() {
             </div>
           </div>
 
-          {/* A routing key is only useful once a harness points at it, so the
-              installer command ships with the token rather than leaving the
-              user to hunt for it. Analytics keys have nothing to install. */}
+          {/* Analytics keys have nothing to install. */}
           {issued.key.scope === "routing" && (
             <div className="flex flex-col gap-2 border-t border-success/30 pt-3">
               <Text className="text-xs font-medium text-foreground">
                 Point a harness at this router
               </Text>
-              <InstallCommandPicker token={issued.token} />
+              <InstallCommandPicker />
             </div>
           )}
 

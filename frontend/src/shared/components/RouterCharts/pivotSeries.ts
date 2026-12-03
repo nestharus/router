@@ -1,6 +1,7 @@
 import { type RouterMetricPoint } from "../../data";
 
-export const TIME_KEY = "time" as const;
+import { TIME_KEY } from "./timeSeriesKey";
+export { TIME_KEY } from "./timeSeriesKey";
 
 export type PivotRow = { [TIME_KEY]: number } & Record<string, number>;
 

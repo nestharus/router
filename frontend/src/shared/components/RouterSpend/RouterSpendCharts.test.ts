@@ -39,6 +39,12 @@ describe("rangeSavings", () => {
     expect(rangeSavings(priced)).toBe(3);
   });
 
+  it("excludes unpriced buckets from the comparison", () => {
+    const mixed = [...priced, point(RouterCostType.Actual, 3, 10)];
+    expect(rangeSavings(mixed)).toBe(3);
+    expect(cumulativeSavings(costBuckets(mixed)).at(-1)?.savings).toBe(3);
+  });
+
   it("is null without a priced comparison, including an empty range", () => {
     expect(rangeSavings(unpriced)).toBeNull();
     expect(rangeSavings([])).toBeNull();

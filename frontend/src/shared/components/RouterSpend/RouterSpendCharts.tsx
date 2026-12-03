@@ -3,134 +3,51 @@
 import { useMemo, useState } from "react";
 
 import {
-  type DateRange,
-  RouterBilling,
   RouterCostType,
   RouterMetricGroup,
   type RouterMetricPoint,
   RouterMetricType,
-  useRouterDrillDown,
-} from "../../data";
+} from "../../data/metricSeries";
+import { type DateRange } from "../../data/types";
+import { useRouterDrillDown } from "../../data/useRouterDrillDown";
 import { useRouterMetricSeries, useRouterReportSummary } from "../../data/useRouterMetricSeries";
 import {
   MODEL_FAMILY_LABEL,
   modelFamily,
   type RouterModelFamily,
 } from "../../objects/RouterModelFamily";
-import { AccountChartColorToken, ChartColorToken } from "../../tools/chartColors";
+import { AccountChartColorToken, ChartColorToken } from "../../tools/chartColors/palette";
 import { formatRouterModelName, formatUSD, formatUSDCompact } from "../../tools/format";
 import { LoadState } from "../../tools/LoadState";
 import { routerSavingsRate } from "../../tools/routerCost";
-import { addGranularity, formatInterval, formatTime } from "../../tools/timeGranularity";
 import { Text } from "../atoms/Text";
-import {
-  Chart,
-  ChartAxisType,
-  type ChartData,
-  type ChartReferenceLine,
-  type ChartSeriesConfig,
-  ChartSeriesType,
-} from "../Chart";
+import { type ChartSeriesConfig, ChartSeriesType } from "../Chart/types";
 import { ChartCard } from "../ChartCard";
 import { type Granularity } from "../DashboardPageFilters/useDashboardFilters";
 import { ErrorCard } from "../ErrorCard";
 import { Listogram, ListogramSelector } from "../Listogram";
 import { LoadStateWrapper } from "../LoadStateWrapper";
-import {
-  displayGranularity,
-  latestCompleteBucket,
-  previousRange,
-} from "../RouterCharts/chartRange";
-import { TIME_KEY } from "../RouterCharts/pivotSeries";
+import { displayGranularity, latestCompleteBucket, previousRange } from "../RouterCharts/chartRange";
+import { TIME_KEY } from "../RouterCharts/timeSeriesKey";
 import { periodPercentChange, RouterChartHeadline } from "../RouterCharts/RouterChartHeadline";
 import { ROUTER_SOURCE_MARK } from "../RouterCharts/routerSourceMark";
 import { RouterConnectEmptyState } from "../RouterConnectEmptyState";
-
-interface SpendChartProps {
-  className?: string;
-  granularity: Granularity;
-  range: DateRange;
-}
-
-interface CostBucket {
-  actual: number;
-  /** Null when the comparison model couldn't be priced, which is different from a $0 comparison. */
-  comparison: number | null;
-  time: number;
-}
-
-type ChartRows = ChartData<typeof TIME_KEY, string, number, number>;
+import {
+  TimeChart,
+  isEmpty,
+  type SpendChartProps,
+  type ChartRows,
+} from "./SpendChartCommon";
+import {
+  costBuckets,
+  costTotals,
+  cumulativeSavings,
+  rangeSavings,
+  rangeSavingsRate,
+} from "./spendMath";
+export { costBuckets, costTotals, cumulativeSavings, rangeSavings } from "./spendMath";
 
 const COMPARISON_FALLBACK = "the comparison model";
-const SAVINGS_KEY = "saved";
-const EXTRA_COST_KEY = "extra";
-
-export enum RouterCostView {
-  Breakdown = "breakdown",
-  Trend = "trend",
-}
-
-const COST_VIEW_LABELS: Record<RouterCostView, string> = {
-  [RouterCostView.Breakdown]: "Breakdown",
-  [RouterCostView.Trend]: "Trend",
-};
-
-const COST_VIEWS = [RouterCostView.Trend, RouterCostView.Breakdown] as const;
-
-/** Catalog and comparison cost per bucket, oldest first. */
-export function costBuckets(points: readonly RouterMetricPoint[]): CostBucket[] {
-  const byTime = new Map<number, CostBucket>();
-  for (const { group, time, value } of points) {
-    const bucketTime = time == null ? 0 : new Date(time).getTime();
-    const bucket = byTime.get(bucketTime) ?? { actual: 0, comparison: null, time: bucketTime };
-    if (group === RouterCostType.Actual) bucket.actual += value;
-    else if (group === RouterCostType.Comparison)
-      bucket.comparison = (bucket.comparison ?? 0) + value;
-    byTime.set(bucketTime, bucket);
-  }
-  return [...byTime.values()].sort((a, b) => a.time - b.time);
-}
-
-/** Range totals; the comparison is null when no bucket could be priced against the comparison model. */
-export function costTotals(points: readonly RouterMetricPoint[]) {
-  return costBuckets(points).reduce<{ actual: number; comparison: number | null }>(
-    (sum, { actual, comparison }) => ({
-      actual: sum.actual + actual,
-      comparison: comparison == null ? sum.comparison : (sum.comparison ?? 0) + comparison,
-    }),
-    { actual: 0, comparison: null },
-  );
-}
-
-/** Comparison cost minus catalog cost over the range; null when the comparison couldn't be priced. */
-export function rangeSavings(points: readonly RouterMetricPoint[]) {
-  const { actual, comparison } = costTotals(points);
-  return comparison == null ? null : comparison - actual;
-}
-
-function rangeSavingsRate(points: readonly RouterMetricPoint[]) {
-  const { actual, comparison } = costTotals(points);
-  return routerSavingsRate(actual, comparison);
-}
-
-/** Running savings across the priced buckets, oldest first. */
-export function cumulativeSavings(buckets: readonly CostBucket[]) {
-  let running = 0;
-  return buckets.flatMap(({ actual, comparison, time }) => {
-    if (comparison == null) return [];
-    running += comparison - actual;
-    return [{ savings: running, time }];
-  });
-}
-
-function isComparisonUnpriced(current: LoadState<{ values: readonly RouterMetricPoint[] }>) {
-  return (
-    LoadState.isLoaded(current) &&
-    current.value.values.length > 0 &&
-    costTotals(current.value.values).comparison == null
-  );
-}
-
 function UnpricedComparisonState({ comparisonModel }: { comparisonModel: string }) {
   return (
     <div className="flex h-full items-center justify-center">
@@ -163,67 +80,28 @@ function useCostSeries(granularity: Granularity, range: DateRange) {
   return { current, previous };
 }
 
-function TimeChart({
-  categorical = false,
-  config,
-  dependentKeys,
-  formatValue,
-  granularity,
-  legend = false,
-  allowDependentTickDecimals = false,
-  annotations,
-  highlightedIndependentValue,
-  mutedBarColor,
-  onClickDataPoint,
-  referenceLines,
-  rows,
-}: {
-  onClickDataPoint?: (time: number) => void;
-  /** Bars sit on one category per bucket instead of a padded time axis. */
-  categorical?: boolean;
-  highlightedIndependentValue?: number;
-  mutedBarColor?: string;
-  config: Record<string, ChartSeriesConfig<number, number>>;
-  legend?: boolean;
-  dependentKeys: readonly string[];
-  formatValue: (value: number) => string;
-  granularity: Granularity;
-  referenceLines?: LoadState<readonly ChartReferenceLine<number, number>[]>;
-  allowDependentTickDecimals?: boolean;
-  annotations?: readonly { dependentKey: string; independentValue: number; label: string }[];
-  rows: LoadState<readonly Record<string, number>[]>;
-}) {
-  const timeGranularity = displayGranularity(granularity);
-  const keys = useMemo(() => LoadState.loaded(dependentKeys), [dependentKeys]);
+function isComparisonUnpriced(current: LoadState<{ values: readonly RouterMetricPoint[] }>) {
   return (
-    <Chart
-      config={config}
-      data={LoadState.map(rows, values => values as ChartRows)}
-      dependentKeys={keys}
-      groups={LoadState.loaded([dependentKeys])}
-      independentKey={TIME_KEY}
-      independentType={categorical ? ChartAxisType.Category : ChartAxisType.Time}
-      independentDomain={
-        categorical
-          ? undefined
-          : ([min, max]) => [
-              addGranularity(min, timeGranularity, -1).getTime(),
-              addGranularity(max, timeGranularity, 1).getTime(),
-            ]
-      }
-      formatValue={formatValue}
-      formatIndependentValue={value => formatTime(value, timeGranularity)}
-      formatIndependentValueTooltip={value => formatInterval(value, timeGranularity)}
-      allowDependentTickDecimals={allowDependentTickDecimals}
-      annotations={annotations}
-      highlightedIndependentValue={highlightedIndependentValue}
-      mutedBarColor={mutedBarColor}
-      referenceLines={referenceLines}
-      legend={legend}
-      onClickDataPoint={onClickDataPoint}
-    />
+    LoadState.isLoaded(current) &&
+    current.value.values.length > 0 &&
+    costTotals(current.value.values).comparison == null
   );
 }
+
+const SAVINGS_KEY = "saved";
+const EXTRA_COST_KEY = "extra";
+
+export enum RouterCostView {
+  Breakdown = "breakdown",
+  Trend = "trend",
+}
+
+const COST_VIEW_LABELS: Record<RouterCostView, string> = {
+  [RouterCostView.Breakdown]: "Breakdown",
+  [RouterCostView.Trend]: "Trend",
+};
+
+const COST_VIEWS = [RouterCostView.Trend, RouterCostView.Breakdown] as const;
 
 const TREND_KEYS = [RouterCostType.Actual, RouterCostType.Comparison] as const;
 const ACTUAL_ONLY_KEYS = [RouterCostType.Actual] as const;
@@ -442,10 +320,6 @@ export function RouterCumulativeSavingsChart({ className, granularity, range }: 
   );
 }
 
-function isEmpty(rows: LoadState<readonly unknown[]>) {
-  return LoadState.isLoaded(rows) && rows.value.length === 0;
-}
-
 const RATE_KEY = "savings_rate";
 
 function formatSavingsRate(rate: number) {
@@ -535,196 +409,6 @@ export function RouterSavingsRateChart({ className, granularity, range }: SpendC
           mutedBarColor={AccountChartColorToken.Gray}
           referenceLines={referenceLines}
           rows={rows}
-        />
-      )}
-      {drillDownModal}
-    </ChartCard>
-  );
-}
-
-const PER_REQUEST_KEY = "cost_per_request";
-// Cost per request is often a fraction of a cent, which a two-decimal currency format rounds to $0.00.
-const USD_PER_REQUEST_FORMATTER = new Intl.NumberFormat(undefined, {
-  currency: "USD",
-  maximumSignificantDigits: 3,
-  style: "currency",
-});
-const formatUSDPerRequest = (value: number) => USD_PER_REQUEST_FORMATTER.format(value);
-const PER_REQUEST_KEYS = [PER_REQUEST_KEY] as const;
-
-function totalByTime(points: readonly RouterMetricPoint[]) {
-  const totals = new Map<number, number>();
-  for (const { time, value } of points) {
-    const bucket = time == null ? 0 : new Date(time).getTime();
-    totals.set(bucket, (totals.get(bucket) ?? 0) + value);
-  }
-  return totals;
-}
-
-// A bucket at least this many times the range's median cost per request is marked as unusual.
-const UNUSUAL_BUCKET_RATIO = 1.5;
-// Fewer buckets than this give the median too little to stand for "usual".
-const MIN_BUCKETS_FOR_UNUSUAL = 4;
-
-/** Spend over requests for the whole range, so busy buckets weigh more than quiet ones. */
-function rangeCostPerRequest(
-  spend: readonly RouterMetricPoint[],
-  requests: readonly RouterMetricPoint[],
-) {
-  const count = requests.reduce((sum, { value }) => sum + value, 0);
-  return count === 0 ? null : spend.reduce((sum, { value }) => sum + value, 0) / count;
-}
-
-/** Buckets to annotate as unusual, each with its cost per request as a multiple of the range median. */
-export function unusualCostPerRequestBuckets(rows: readonly { ratio: number; time: number }[]) {
-  if (rows.length < MIN_BUCKETS_FOR_UNUSUAL) return [];
-  const sorted = rows.map(({ ratio }) => ratio).sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  const usual =
-    sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
-  if (usual <= 0) return [];
-  return rows.flatMap(({ ratio, time }) =>
-    ratio >= usual * UNUSUAL_BUCKET_RATIO ? [{ multiple: ratio / usual, time }] : [],
-  );
-}
-
-enum CostPerRequestScope {
-  All = "all",
-  PayPerUse = "pay_per_use",
-}
-
-const COST_PER_REQUEST_SCOPES = [CostPerRequestScope.All, CostPerRequestScope.PayPerUse] as const;
-
-const COST_PER_REQUEST_SCOPE_LABELS: Record<CostPerRequestScope, string> = {
-  [CostPerRequestScope.All]: "All requests",
-  [CostPerRequestScope.PayPerUse]: "Pay-per-use only",
-};
-
-const COST_PER_REQUEST_SCOPE_SUBTITLES: Record<CostPerRequestScope, string> = {
-  [CostPerRequestScope.All]:
-    "Catalog cost divided by requests, per bucket. Subscription-served requests count as $0.",
-  [CostPerRequestScope.PayPerUse]:
-    "Catalog cost divided by API requests per bucket, excluding subscription requests.",
-};
-
-export function RouterCostPerRequestChart({ className, granularity, range }: SpendChartProps) {
-  const [scope, setScope] = useState(CostPerRequestScope.All);
-  // Pay-per-use leaves out subscription-served requests, which count as $0 and pull the figure down.
-  const billing = scope === CostPerRequestScope.PayPerUse ? RouterBilling.API : undefined;
-  const previousWindow = useMemo(() => previousRange(range), [range]);
-  const shared = { billing, granularity };
-  const spend = useRouterMetricSeries({
-    ...shared,
-    range,
-    type: RouterMetricType.ModelSpend,
-  });
-  const requests = useRouterMetricSeries({
-    ...shared,
-    range,
-    type: RouterMetricType.ModelUsage,
-  });
-  const previousSpend = useRouterMetricSeries({
-    ...shared,
-    range: previousWindow,
-    type: RouterMetricType.ModelSpend,
-  });
-  const previousRequests = useRouterMetricSeries({
-    ...shared,
-    range: previousWindow,
-    type: RouterMetricType.ModelUsage,
-  });
-  const rows = useMemo(
-    () =>
-      LoadState.map(spend, requests, (spendSeries, requestSeries) => {
-        const requestTotals = totalByTime(requestSeries.values);
-        return [...totalByTime(spendSeries.values)]
-          .filter(([time]) => (requestTotals.get(time) ?? 0) > 0)
-          .sort(([a], [b]) => a - b)
-          .map(([time, value]) => ({ ratio: value / requestTotals.get(time)!, time }));
-      }),
-    [requests, spend],
-  );
-  const chartRows = LoadState.map(rows, values =>
-    values.map(({ ratio, time }) => ({ [PER_REQUEST_KEY]: ratio, [TIME_KEY]: time })),
-  );
-  const annotations = unusualCostPerRequestBuckets(LoadState.unwrap(rows) ?? []).map(
-    ({ multiple, time }) => ({
-      dependentKey: PER_REQUEST_KEY,
-      independentValue: time,
-      label: `${multiple.toFixed(1)}× median`,
-    }),
-  );
-  const average = LoadState.map(spend, requests, (spendSeries, requestSeries) =>
-    rangeCostPerRequest(spendSeries.values, requestSeries.values),
-  );
-  const percentChange = LoadState.map(
-    spend,
-    requests,
-    previousSpend,
-    previousRequests,
-    (spendSeries, requestSeries, previousSpendSeries, previousRequestSeries) => {
-      const now = rangeCostPerRequest(spendSeries.values, requestSeries.values);
-      return now == null
-        ? null
-        : periodPercentChange(
-            now,
-            rangeCostPerRequest(previousSpendSeries.values, previousRequestSeries.values),
-          );
-    },
-  );
-
-  const { drillDownModal, openDrillDown } = useRouterDrillDown({
-    billing,
-    granularity,
-    range,
-    type: RouterMetricType.ModelSpend,
-  });
-  const onClickDataPoint =
-    openDrillDown == null ? undefined : (time: number) => openDrillDown({ bucketStart: time });
-
-  return (
-    <ChartCard
-      chartId="router_cost_per_request"
-      sources={ROUTER_SOURCE_MARK}
-      className={className}
-      title="Cost per request"
-      subtitle={COST_PER_REQUEST_SCOPE_SUBTITLES[scope]}
-      topRight={
-        <ListogramSelector
-          labels={COST_PER_REQUEST_SCOPE_LABELS}
-          option={scope}
-          options={COST_PER_REQUEST_SCOPES}
-          setOption={setScope}
-        />
-      }
-      headline={
-        <RouterChartHeadline
-          invertChangeColor
-          percentChange={percentChange}
-          statistic={LoadState.map(average, value =>
-            value == null ? {} : { total: formatUSDPerRequest(value) },
-          )}
-        />
-      }
-    >
-      {isEmpty(chartRows) ? (
-        <RouterConnectEmptyState message="Route requests through Weave Router to track cost per request." />
-      ) : (
-        <TimeChart
-          onClickDataPoint={onClickDataPoint}
-          allowDependentTickDecimals
-          annotations={annotations}
-          config={{
-            [PER_REQUEST_KEY]: {
-              color: ChartColorToken.Scale1,
-              label: "Cost per request",
-              type: ChartSeriesType.Line,
-            },
-          }}
-          dependentKeys={PER_REQUEST_KEYS}
-          formatValue={formatUSDPerRequest}
-          granularity={granularity}
-          rows={chartRows}
         />
       )}
       {drillDownModal}

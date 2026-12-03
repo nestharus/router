@@ -112,7 +112,7 @@ def test_materialize_archive_replaces_an_incomplete_cache_directory(
 ) -> None:
     archive = tmp_path / "package.tar.gz"
     archive.write_bytes(b"fixture")
-    package_sha256 = "a" * 64
+    package_sha256 = artifact_module.sha256_file(archive)
     stale = tmp_path / f"package-{package_sha256}"
     stale.mkdir()
     (stale / "broken").write_text("incomplete")

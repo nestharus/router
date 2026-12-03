@@ -4,7 +4,7 @@ import { createColumnHelper } from "@tanstack/react-table";
 
 import { useMemo } from "react";
 
-import { type DateRange } from "../../data";
+import { type DateRange } from "../../data/types";
 import { COLLATOR } from "../../tools/collator";
 import { formatBigDecimal, formatRouterModelName, formatUSD } from "../../tools/format";
 import { totalTokens } from "./buildRouterIndividualRows";
